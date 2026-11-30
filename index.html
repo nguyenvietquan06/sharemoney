@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ChiaTiềnNhóm — Đăng nhập & Quản lý Chi tiêu nhóm</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <!-- MÀN HÌNH ĐĂNG NHẬP / ĐĂNG KÝ -->
+  <section class="auth-screen" id="authScreen">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-badge">CT</div>
+        <div>
+          <div class="brand-title">ChiaTiềnNhóm</div>
+          <div class="brand-sub">Quản lý chi tiêu &amp; chia tiền minh bạch</div>
+        </div>
+      </div>
+
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab-btn active" data-auth-tab="login">Đăng nhập</button>
+        <button type="button" class="auth-tab-btn" data-auth-tab="register">Đăng ký tài khoản</button>
+      </div>
+
+      <div class="auth-alert" id="authAlert" style="display: none;"></div>
+
+      <!-- Form Đăng nhập -->
+      <form id="loginForm" class="auth-form">
+        <div class="form-group">
+          <label for="loginEmailInput">Email hoặc tên đăng nhập <span class="req">*</span></label>
+          <input type="text" id="loginEmailInput" placeholder="Ví dụ: quan@gmail.com" required />
+        </div>
+        <div class="form-group">
+          <label for="loginPasswordInput">Mật khẩu <span class="req">*</span></label>
+          <input type="password" id="loginPasswordInput" placeholder="Nhập mật khẩu..." required />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">Đăng nhập</button>
+      </form>
+
+      <!-- Form Đăng ký -->
+      <form id="registerForm" class="auth-form" style="display: none;">
+        <div class="form-group">
+          <label for="regNameInput">Tên hiển thị <span class="req">*</span></label>
+          <input type="text" id="regNameInput" placeholder="Ví dụ: Quân, Minh, Lan..." required />
+        </div>
+        <div class="form-group">
+          <label for="regEmailInput">Email <span class="req">*</span></label>
+          <input type="email" id="regEmailInput" placeholder="Ví dụ: quan@gmail.com" required />
+        </div>
+        <div class="form-group">
+          <label for="regPasswordInput">Mật khẩu <span class="req">*</span></label>
+          <input type="password" id="regPasswordInput" minlength="4" placeholder="Tối thiểu 4 ký tự" required />
+        </div>
+        <div class="form-group">
+          <label for="regConfirmInput">Nhập lại mật khẩu <span class="req">*</span></label>
+          <input type="password" id="regConfirmInput" minlength="4" placeholder="Xác nhận mật khẩu" required />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">Tạo tài khoản &amp; Vào ứng dụng</button>
+      </form>
+
+      <p class="auth-footnote">
+        Mẹo kiểm thử phân quyền: Bạn có thể đăng ký 2 tài khoản khác nhau (ví dụ Quân và Minh), tạo nhóm bằng tài khoản Quân rồi đăng xuất sang tài khoản Minh để kiểm tra quyền khóa chỉnh sửa thành viên.
+      </p>
+    </div>
+  </section>
+
+  <!-- GIAO DIỆN ỨNG DỤNG CHÍNH -->
+  <div id="appShell" style="display: none;">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-badge">CT</div>
+          <div>
+            <div class="brand-title">ChiaTiềnNhóm</div>
+            <div class="brand-sub">Quản lý chi tiêu &amp; đối soát công nợ</div>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <div class="user-pill" id="currentUserPill">Người dùng</div>
+          <button type="button" class="btn btn-outline btn-sm" id="btnLogout">Đăng xuất</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <section class="summary-grid" aria-label="Tổng quan tài chính cá nhân">
+        <div class="summary-card card-positive">
+          <div class="summary-label">Tổng tiền bạn được nhận</div>
+          <div class="summary-value" id="sumReceive">0đ</div>
+          <div class="summary-hint">Cộng từ các nhóm đang tham gia</div>
+        </div>
+
+        <div class="summary-card card-negative">
+          <div class="summary-label">Tổng tiền bạn đang nợ</div>
+          <div class="summary-value" id="sumPay">0đ</div>
+          <div class="summary-hint">Cần thanh toán để sòng phẳng</div>
+        </div>
+
+        <div class="summary-card card-neutral">
+          <div class="summary-label">Số dư ròng hiện tại</div>
+          <div class="summary-value" id="sumNet">0đ</div>
+          <div class="summary-hint" id="sumNetHint">Cân bằng</div>
+        </div>
+      </section>
+
+      <div class="workspace-grid">
+        <aside class="sidebar">
+          <div class="panel">
+            <div class="panel-header">
+              <h2 class="panel-title">Nhóm của bạn</h2>
+              <button type="button" class="btn btn-primary btn-sm" id="btnOpenCreateGroup">+ Tạo nhóm</button>
+            </div>
+
+            <div class="group-list" id="groupList"></div>
+          </div>
+
+          <div class="panel tip-box">
+            <div class="tip-title">Quyền quản lý nhóm</div>
+            <p class="tip-text">
+              Chỉ <strong>Trưởng nhóm (người tạo nhóm)</strong> mới có quyền thêm, đổi tên, xóa thành viên, đánh dấu đã trả nợ hoặc xóa nhóm. Thành viên được mời chỉ xem trạng thái và thêm khoản chi.
+            </p>
+          </div>
+        </aside>
+
+        <section class="main-panel">
+          <div class="panel" id="activeGroupContainer"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Modal Tạo nhóm mới -->
+  <div class="modal-backdrop" id="createGroupModal" aria-hidden="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Tạo nhóm chia tiền mới</h3>
+        <button type="button" class="icon-btn" data-close-modal="createGroupModal">&times;</button>
+      </div>
+      <form id="createGroupForm">
+        <div class="form-group">
+          <label for="groupNameInput">Tên nhóm <span class="req">*</span></label>
+          <input type="text" id="groupNameInput" placeholder="Ví dụ: Phòng trọ Linh Nam, Liên hoan cuối tháng..." required />
+        </div>
+
+        <div class="form-group">
+          <label for="groupDescInput">Mô tả ngắn</label>
+          <input type="text" id="groupDescInput" placeholder="Ví dụ: Chia tiền điện nước, mạng và ăn uống chung" />
+        </div>
+
+        <div class="form-group">
+          <label for="groupMembersInput">Thành viên khác (tên hoặc email, cách nhau dấu phẩy)</label>
+          <input type="text" id="groupMembersInput" placeholder="Ví dụ: Minh, lan@gmail.com, Huy" />
+          <small class="form-help">Nếu nhập email trùng tài khoản đã đăng ký, hệ thống tự liên kết đúng tài khoản đó.</small>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close-modal="createGroupModal">Hủy</button>
+          <button type="submit" class="btn btn-primary">Tạo nhóm</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Thêm khoản chi -->
+  <div class="modal-backdrop" id="addExpenseModal" aria-hidden="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Thêm khoản chi mới</h3>
+        <button type="button" class="icon-btn" data-close-modal="addExpenseModal">&times;</button>
+      </div>
+      <form id="addExpenseForm">
+        <div class="form-group">
+          <label for="expenseTitleInput">Tên khoản chi <span class="req">*</span></label>
+          <input type="text" id="expenseTitleInput" placeholder="Ví dụ: Tiền điện tháng 11, Cơm trưa..." required />
+          <div class="quick-tags" id="quickTags">
+            <button type="button" class="tag-btn" data-tag="Ăn uống">Ăn uống</button>
+            <button type="button" class="tag-btn" data-tag="Tiền nhà">Tiền nhà</button>
+            <button type="button" class="tag-btn" data-tag="Điện / Nước">Điện / Nước</button>
+            <button type="button" class="tag-btn" data-tag="Di chuyển">Di chuyển</button>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="expenseAmountInput">Số tiền (VNĐ) <span class="req">*</span></label>
+            <input type="number" id="expenseAmountInput" min="100" step="100" placeholder="Ví dụ: 150000" required />
+          </div>
+
+          <div class="form-group">
+            <label for="expensePayerSelect">Người thanh toán</label>
+            <select id="expensePayerSelect"></select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Cách chia tiền</label>
+          <div class="split-mode-switch">
+            <label class="radio-pill">
+              <input type="radio" name="splitMode" value="equal" checked />
+              <span>Chia đều</span>
+            </label>
+            <label class="radio-pill">
+              <input type="radio" name="splitMode" value="exact" />
+              <span>Chia theo số tiền cụ thể</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Thành viên tham gia chia</label>
+          <div id="expenseParticipantsBox" class="participants-box"></div>
+          <div class="split-summary-bar" id="splitSummaryBar"></div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close-modal="addExpenseModal">Hủy</button>
+          <button type="submit" class="btn btn-primary">Lưu khoản chi</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Chi tiết khoản chi & Đánh dấu từng người đã trả -->
+  <div class="modal-backdrop" id="expenseDetailModal" aria-hidden="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Chi tiết khoản chi</h3>
+        <button type="button" class="icon-btn" data-close-modal="expenseDetailModal">&times;</button>
+      </div>
+      <div id="expenseDetailBody"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary" data-close-modal="expenseDetailModal">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Quản lý & Sửa thành viên (Chỉ dành cho người tạo nhóm) -->
+  <div class="modal-backdrop" id="manageMembersModal" aria-hidden="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Quản lý thành viên nhóm</h3>
+        <button type="button" class="icon-btn" data-close-modal="manageMembersModal">&times;</button>
+      </div>
+
+      <form id="addMemberForm" class="inline-add-form">
+        <input type="text" id="memberNameInput" placeholder="Nhập tên hoặc email thành viên mới..." required />
+        <button type="submit" class="btn btn-primary">+ Thêm</button>
+      </form>
+      <small class="form-help" style="margin-bottom: 12px;">
+        Bạn có thể đổi tên hiển thị hoặc xóa thành viên chưa phát sinh khoản chi/nợ trong nhóm.
+      </small>
+
+      <div id="manageMembersList" class="list-stack"></div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" data-close-modal="manageMembersModal">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Xác nhận xóa nhóm -->
+  <div class="modal-backdrop" id="deleteGroupModal" aria-hidden="true">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3>Xác nhận xóa nhóm</h3>
+        <button type="button" class="icon-btn" data-close-modal="deleteGroupModal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="deleteGroupMessage">Bạn có chắc chắn muốn xóa nhóm này không?</p>
+        <div class="warning-box" id="deleteDebtWarning" style="display: none;"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" data-close-modal="deleteGroupModal">Giữ lại</button>
+        <button type="button" class="btn btn-danger" id="btnConfirmDeleteGroup">Xóa nhóm</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/storage.js"></script>
+  <script src="js/auth.js"></script>
+  <script src="js/balance.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
