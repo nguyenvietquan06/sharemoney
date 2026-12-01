@@ -1,0 +1,340 @@
+const SUPABASE_URL = 'https://nsckrfxczsiorcknmkfk.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_fHEDXxhh1dthW7SkUEXvJA_8h9sAOh6';
+
+const SESSION_KEY = 'chia_tien_nhom_session_v1';
+
+const db = (window.supabase && SUPABASE_URL && SUPABASE_KEY)
+  ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
+  : null;
+
+function createEmptyState() {
+  return {
+    users: [],
+    groups: [],
+    friendships: []
+  };
+}
+
+let memoryState = createEmptyState();
+
+function loadState() {
+  return memoryState;
+}
+
+function getSessionUserId() {
+  return localStorage.getItem(SESSION_KEY) || null;
+}
+
+function setSessionUserId(userId) {
+  if (userId) {
+    localStorage.setItem(SESSION_KEY, userId);
+  } else {
+    localStorage.removeItem(SESSION_KEY);
+  }
+}
+
+async function syncStateFromCloud() {
+  if (!db) return memoryState;
+
+  const [
+    { data: users, error: errUsers },
+    { data: friendships, error: errFriends },
+    { data: groups, error: errGroups },
+    { data: members, error: errMembers },
+    { data: expenses, error: errExpenses },
+    { data: shares, error: errShares }
+  ] = await Promise.all([
+    db.from('app_users').select('*').order('created_at', { ascending: true }),
+    db.from('friendships').select('*').order('created_at', { ascending: false }),
+    db.from('groups').select('*').order('created_at', { ascending: false }),
+    db.from('group_members').select('*').order('joined_at', { ascending: true }),
+    db.from('expenses').select('*').order('created_at', { ascending: true }),
+    db.from('expense_shares').select('*')
+  ]);
+
+  if (errUsers || errFriends || errGroups || errMembers || errExpenses || errShares) {
+    console.error('Lỗi đồng bộ dữ liệu từ Supabase:', {
+      errUsers, errFriends, errGroups, errMembers, errExpenses, errShares
+    });
+    return memoryState;
+  }
+
+  const sharesByExpense = new Map();
+  (shares || []).forEach(s => {
+    if (!sharesByExpense.has(s.expense_id)) sharesByExpense.set(s.expense_id, []);
+    sharesByExpense.get(s.expense_id).push(s);
+  });
+
+  const expensesByGroup = new Map();
+  (expenses || []).forEach(e => {
+    if (!expensesByGroup.has(e.group_id)) expensesByGroup.set(e.group_id, []);
+    const expShares = sharesByExpense.get(e.id) || [];
+    const splits = {};
+    const paidUserIds = [];
+
+    expShares.forEach(s => {
+      if (!s.member_id) return;
+      splits[s.member_id] = Number(s.share_amount) || 0;
+      if (s.is_paid && s.member_id !== e.paid_by_member_id) {
+        paidUserIds.push(s.member_id);
+      }
+    });
+
+    expensesByGroup.get(e.group_id).push({
+      id: e.id,
+      title: e.title,
+      amount: Number(e.amount) || 0,
+      payerId: e.paid_by_member_id,
+      createdBy: e.created_by,
+      splitType: e.split_type || 'equal',
+      splits,
+      paidUserIds,
+      createdAt: (e.created_at || '').slice(0, 10)
+    });
+  });
+
+  const membersByGroup = new Map();
+  (members || []).forEach(m => {
+    if (!membersByGroup.has(m.group_id)) membersByGroup.set(m.group_id, []);
+    if (m.user_id) membersByGroup.get(m.group_id).push(m.user_id);
+  });
+
+  memoryState = {
+    users: (users || []).map(u => ({
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      password: u.password,
+      isRegistered: u.is_registered !== false
+    })),
+    friendships: friendships || [],
+    groups: (groups || []).map(g => ({
+      id: g.id,
+      name: g.name,
+      description: g.description || '',
+      createdBy: g.creator_id,
+      memberIds: membersByGroup.get(g.id) || [],
+      expenses: expensesByGroup.get(g.id) || [],
+      settlements: []
+    }))
+  };
+
+  return memoryState;
+}
+
+async function saveState(state = memoryState) {
+  memoryState = state;
+  if (!db) return;
+
+  if (Array.isArray(state.users) && state.users.length > 0) {
+    const userRows = state.users.map(u => ({
+      id: u.id,
+      name: u.name,
+      email: u.email || `${u.id}@local.member`,
+      password: u.password || '',
+      is_registered: u.isRegistered !== false
+    }));
+    const { error } = await db.from('app_users').upsert(userRows, { onConflict: 'id' });
+    if (error) console.error('Lỗi lưu users:', error);
+  }
+
+  for (const g of (state.groups || [])) {
+    const groupPayload = {
+      id: g.id,
+      name: g.name,
+      description: g.description || '',
+      creator_id: g.createdBy
+    };
+
+    const { error: gErr } = await db.from('groups').upsert(groupPayload, { onConflict: 'id' });
+    if (gErr) {
+      console.error('Lỗi lưu group:', gErr);
+      continue;
+    }
+
+    const { data: existingMembers } = await db
+      .from('group_members')
+      .select('id, user_id')
+      .eq('group_id', g.id);
+
+    const existingUserMap = new Map((existingMembers || []).map(m => [m.user_id, m.id]));
+    const currentMemberIds = new Set(g.memberIds || []);
+
+    const toDeleteMemberIds = (existingMembers || [])
+      .filter(m => !currentMemberIds.has(m.user_id))
+      .map(m => m.id);
+
+    if (toDeleteMemberIds.length > 0) {
+      await db.from('group_members').delete().in('id', toDeleteMemberIds);
+    }
+
+    const memberRows = (g.memberIds || []).map(uid => {
+      const u = (state.users || []).find(item => item.id === uid);
+      return {
+        ...(existingUserMap.has(uid) ? { id: existingUserMap.get(uid) } : {}),
+        group_id: g.id,
+        user_id: uid,
+        member_name: u?.name || 'Thành viên',
+        member_email: u?.email || '',
+        role: uid === g.createdBy ? 'creator' : 'member'
+      };
+    });
+
+    if (memberRows.length > 0) {
+      const { error: mErr } = await db.from('group_members').upsert(memberRows);
+      if (mErr) console.error('Lỗi lưu members:', mErr);
+    }
+
+    for (const exp of (g.expenses || [])) {
+      const expPayload = {
+        id: exp.id,
+        group_id: g.id,
+        title: exp.title,
+        category: 'Khác',
+        amount: Number(exp.amount) || 0,
+        paid_by_member_id: exp.payerId || null,
+        split_type: exp.splitType || 'equal',
+        created_by: exp.createdBy || null
+      };
+
+      const { error: eErr } = await db.from('expenses').upsert(expPayload, { onConflict: 'id' });
+      if (eErr) {
+        console.error('Lỗi lưu expense:', eErr);
+        continue;
+      }
+
+      const paidSet = new Set(exp.paidUserIds || []);
+      const splitEntries = Object.entries(exp.splits || {});
+
+      await db.from('expense_shares').delete().eq('expense_id', exp.id);
+
+      if (splitEntries.length > 0) {
+        const shareRows = splitEntries.map(([uid, amt]) => ({
+          expense_id: exp.id,
+          member_id: uid,
+          share_amount: Number(amt) || 0,
+          is_paid: uid === exp.payerId ? true : paidSet.has(uid),
+          paid_at: (uid !== exp.payerId && paidSet.has(uid)) ? new Date().toISOString() : null
+        }));
+        const { error: sErr } = await db.from('expense_shares').insert(shareRows);
+        if (sErr) console.error('Lỗi lưu shares:', sErr);
+      }
+    }
+  }
+}
+
+async function deleteGroupFromCloud(groupId) {
+  if (!db || !groupId) return;
+  const { error } = await db.from('groups').delete().eq('id', groupId);
+  if (error) console.error('Lỗi xóa nhóm trên cloud:', error);
+}
+
+async function deleteExpenseFromCloud(expenseId) {
+  if (!db || !expenseId) return;
+  const { error } = await db.from('expenses').delete().eq('id', expenseId);
+  if (error) console.error('Lỗi xóa khoản chi trên cloud:', error);
+}
+
+async function updateUserProfileName(userId, newName) {
+  const cleanName = String(newName || '').trim();
+  if (!cleanName) throw new Error('Tên hiển thị không được để trống.');
+
+  const target = (memoryState.users || []).find(u => u.id === userId);
+  if (target) target.name = cleanName;
+
+  if (db) {
+    const { error } = await db
+      .from('app_users')
+      .update({ name: cleanName })
+      .eq('id', userId);
+    if (error) throw error;
+    await syncStateFromCloud();
+  }
+  return cleanName;
+}
+
+// --- KẾT BẠN & XÓA BẠN BÈ ---
+async function sendFriendRequest(requesterId, targetEmail) {
+  if (!db) throw new Error('Chưa cấu hình kết nối Supabase.');
+  const cleanEmail = String(targetEmail || '').trim().toLowerCase();
+  if (!cleanEmail) throw new Error('Vui lòng nhập email người muốn kết bạn.');
+
+  const { data: targetUser, error: findErr } = await db
+    .from('app_users')
+    .select('id, name, email')
+    .ilike('email', cleanEmail)
+    .single();
+
+  if (findErr || !targetUser) {
+    throw new Error('Không tìm thấy tài khoản nào với email này.');
+  }
+  if (targetUser.id === requesterId) {
+    throw new Error('Không thể tự gửi lời mời kết bạn cho chính mình.');
+  }
+
+  const { data: existing } = await db
+    .from('friendships')
+    .select('*')
+    .or(`and(requester_id.eq.${requesterId},addressee_id.eq.${targetUser.id}),and(requester_id.eq.${targetUser.id},addressee_id.eq.${requesterId})`);
+
+  if (existing && existing.length > 0) {
+    const status = existing[0].status;
+    if (status === 'accepted') throw new Error('Hai bạn đã là bạn bè rồi.');
+    throw new Error('Lời mời kết bạn giữa hai người đang chờ xử lý.');
+  }
+
+  const { error: insErr } = await db.from('friendships').insert({
+    requester_id: requesterId,
+    addressee_id: targetUser.id,
+    status: 'pending'
+  });
+
+  if (insErr) throw insErr;
+  await syncStateFromCloud();
+  return targetUser;
+}
+
+async function acceptFriendRequest(friendshipId) {
+  if (!db) return;
+  const { error } = await db
+    .from('friendships')
+    .update({ status: 'accepted' })
+    .eq('id', friendshipId);
+  if (error) throw error;
+  await syncStateFromCloud();
+}
+
+async function removeOrRejectFriendship(friendshipId) {
+  if (!db) return;
+  const { error } = await db
+    .from('friendships')
+    .delete()
+    .eq('id', friendshipId);
+  if (error) throw error;
+  await syncStateFromCloud();
+}
+
+function getFriendsForUser(userId) {
+  const stateObj = loadState();
+  const userMap = new Map((stateObj.users || []).map(u => [u.id, u]));
+  const friends = [];
+  const incomingRequests = [];
+  const outgoingRequests = [];
+
+  for (const f of (stateObj.friendships || [])) {
+    if (f.status === 'accepted') {
+      const otherId = f.requester_id === userId ? f.addressee_id : (f.addressee_id === userId ? f.requester_id : null);
+      if (otherId && userMap.has(otherId)) {
+        friends.push({ friendshipId: f.id, ...userMap.get(otherId) });
+      }
+    } else if (f.status === 'pending') {
+      if (f.addressee_id === userId && userMap.has(f.requester_id)) {
+        incomingRequests.push({ friendshipId: f.id, ...userMap.get(f.requester_id) });
+      } else if (f.requester_id === userId && userMap.has(f.addressee_id)) {
+        outgoingRequests.push({ friendshipId: f.id, ...userMap.get(f.addressee_id) });
+      }
+    }
+  }
+
+  return { friends, incomingRequests, outgoingRequests };
+}
