@@ -243,13 +243,16 @@ async function saveState(state = memoryState) {
         }
         if (eErr) {
           console.error('Lỗi lưu expense:', eErr);
-          continue;
+          throw new Error('Không lưu được khoản chi lên Supabase: ' + (eErr.message || eErr.code || 'Lỗi quyền/cấu trúc bảng expenses'));
         }
 
         const paidSet = new Set(exp.paidUserIds || []);
         const splitEntries = Object.entries(exp.splits || {});
 
-        await db.from('expense_shares').delete().eq('expense_id', exp.id);
+        const { error: delShareErr } = await db.from('expense_shares').delete().eq('expense_id', exp.id);
+        if (delShareErr) {
+          console.error('Lỗi xóa shares cũ:', delShareErr);
+        }
 
         if (splitEntries.length > 0) {
           const shareRows = splitEntries.map(([uid, amt]) => ({
@@ -260,14 +263,17 @@ async function saveState(state = memoryState) {
             paid_at: (uid !== exp.payerId && paidSet.has(uid)) ? new Date().toISOString() : null
           }));
           const { error: sErr } = await db.from('expense_shares').insert(shareRows);
-          if (sErr) console.error('Lỗi lưu shares:', sErr);
+          if (sErr) {
+            console.error('Lỗi lưu shares:', sErr);
+            throw new Error('Không lưu được phần chia tiền (expense_shares): ' + (sErr.message || sErr.code || 'Lỗi quyền/cấu trúc bảng expense_shares'));
+          }
         }
       }
     }
   } finally {
     setTimeout(() => {
       isSavingToCloud = false;
-    }, 1200);
+    }, 1500);
   }
 }
 

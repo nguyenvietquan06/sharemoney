@@ -912,10 +912,21 @@ function bindEvents() {
 
     closeModal('addExpenseModal');
     refreshApp({ persistToCloud: false });
-    await saveState(state);
-    if (typeof syncStateFromCloud === 'function') {
-      state = await syncStateFromCloud();
-      refreshApp({ persistToCloud: false });
+    try {
+      await saveState(state);
+      if (typeof syncStateFromCloud === 'function') {
+        const cloudState = await syncStateFromCloud();
+        const hasSavedExpense = (cloudState.groups || [])
+          .find(g => g.id === group.id)?.expenses
+          ?.some(item => item.id === newExpense.id);
+        if (hasSavedExpense) {
+          state = cloudState;
+          refreshApp({ persistToCloud: false });
+        }
+      }
+    } catch (err) {
+      console.error(err);
+      alert(err.message || 'Có lỗi khi lưu khoản chi lên máy chủ.');
     }
   });
 }

@@ -118,23 +118,52 @@ function renderActiveGroup(state, userGroups, activeGroupId, activeTab, currentU
   } else {
     const expenses = [...(group.expenses || [])].reverse();
     tabContentHtml = expenses.length
-      ? expenses.map(exp => `
-          <div class="expense-card" data-open-expense="${exp.id}" style="cursor:pointer;">
-            <div>
-              <div><strong>${escapeHtml(exp.title)}</strong></div>
-              <div class="row-sub">
-                ${escapeHtml(getUserName(state, exp.payerId))} chi trước · ${escapeHtml(exp.createdAt || '')}
-              </div>
-            </div>
-            <div style="display:flex;align-items:center;gap:10px;">
-              <strong>${formatVND(exp.amount)}</strong>
+      ? expenses.map(exp => {
+          const splits = exp.splits || {};
+          const paidSet = new Set(exp.paidUserIds || []);
+          const shareChips = Object.entries(splits).map(([uid, amt]) => {
+            const isPayer = uid === exp.payerId;
+            const isPaid = isPayer || paidSet.has(uid);
+            const memberLabel = escapeHtml(getUserName(state, uid));
+            const amountLabel = formatVND(amt);
+            if (isPayer) {
+              return `<span class="row-sub" style="display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--border,#e5e7eb);border-radius:8px;background:#f8fafc;">
+                <strong>${memberLabel}</strong>: ${amountLabel} · <em>Chi trước</em>
+              </span>`;
+            }
+            return `<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid ${isPaid ? '#86efac' : '#fecaca'};border-radius:8px;background:${isPaid ? '#f0fdf4' : '#fef2f2'};">
+              <span><strong>${memberLabel}</strong>: ${amountLabel}</span>
+              <span style="font-size:12px;font-weight:600;color:${isPaid ? '#15803d' : '#b91c1c'};">${isPaid ? 'Đã trả' : 'Chưa trả'}</span>
               ${owner
-                ? `<button type="button" class="btn-sm btn-danger" data-delete-expense="${exp.id}">Xóa</button>`
+                ? `<button type="button" class="btn-sm ${isPaid ? 'btn-secondary' : 'btn-primary'}" data-toggle-expense-paid="${exp.id}" data-paid-uid="${uid}" style="padding:2px 8px;font-size:12px;">${isPaid ? 'Bỏ duyệt' : 'Duyệt đã trả'}</button>`
                 : ''
               }
+            </span>`;
+          }).join('');
+
+          return `
+            <div class="expense-card" data-open-expense="${exp.id}" style="cursor:pointer;flex-direction:column;align-items:stretch;gap:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+                <div>
+                  <div><strong>${escapeHtml(exp.title)}</strong></div>
+                  <div class="row-sub">
+                    ${escapeHtml(getUserName(state, exp.payerId))} chi trước · ${escapeHtml(exp.createdAt || '')}
+                  </div>
+                </div>
+                <div style="display:flex;align-items:center;gap:10px;">
+                  <strong>${formatVND(exp.amount)}</strong>
+                  ${owner
+                    ? `<button type="button" class="btn-sm btn-danger" data-delete-expense="${exp.id}">Xóa</button>`
+                    : ''
+                  }
+                </div>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;" onclick="event.stopPropagation();">
+                ${shareChips}
+              </div>
             </div>
-          </div>
-        `).join('')
+          `;
+        }).join('')
       : '<div class="row-sub">Nhóm chưa có khoản chi nào. Bấm "+ Thêm khoản chi" để bắt đầu.</div>';
   }
 
