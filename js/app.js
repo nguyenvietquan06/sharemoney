@@ -859,7 +859,7 @@ function bindEvents() {
     if (group) updateSplitPreview(group);
   });
 
-  document.getElementById('addExpenseForm').addEventListener('submit', e => {
+  document.getElementById('addExpenseForm').addEventListener('submit', async e => {
     e.preventDefault();
     const currentUser = getCurrentUser(state);
     const group = state.groups.find(g => g.id === activeGroupId);
