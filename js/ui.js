@@ -145,7 +145,10 @@ function renderActiveGroup(state, userGroups, activeGroupId, activeTab, currentU
             <div class="expense-card" data-open-expense="${exp.id}" style="cursor:pointer;flex-direction:column;align-items:stretch;gap:10px;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
                 <div>
-                  <div><strong>${escapeHtml(exp.title)}</strong></div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+  <strong>${escapeHtml(exp.title)}</strong>
+  ${exp._unsyncedCloud ? '<span style="font-size:11px;padding:2px 6px;border-radius:6px;background:#fef3c7;color:#92400e;font-weight:600;">Chưa lưu được lên Cloud</span>' : ''}
+</div>
                   <div class="row-sub">
                     ${escapeHtml(getUserName(state, exp.payerId))} chi trước · ${escapeHtml(exp.createdAt || '')}
                   </div>

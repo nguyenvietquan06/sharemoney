@@ -26,6 +26,19 @@ let realtimeChannel = null;
 let isSavingToCloud = false;
 
 function loadState() {
+  // Bảo toàn mọi khoản chi local chưa kịp đồng bộ lên cloud để không bị biến mất đột ngột
+  (prevGroups || []).forEach(prevG => {
+    const cloudG = memoryState.groups.find(cg => cg.id === prevG.id);
+    if (!cloudG) return;
+    const cloudExpIds = new Set((cloudG.expenses || []).map(ce => ce.id));
+    (prevG.expenses || []).forEach(pe => {
+      if (!cloudExpIds.has(pe.id)) {
+        cloudG.expenses = cloudG.expenses || [];
+        cloudG.expenses.push({ ...pe, _unsyncedCloud: true });
+      }
+    });
+  });
+
   return memoryState;
 }
 
@@ -43,6 +56,7 @@ function setSessionUserId(userId) {
 
 async function syncStateFromCloud() {
   if (!db) return memoryState;
+  const prevGroups = (memoryState && Array.isArray(memoryState.groups)) ? memoryState.groups : [];
 
   const [
     { data: users, error: errUsers },
@@ -237,35 +251,43 @@ async function saveState(state = memoryState) {
         };
 
         let { error: eErr } = await db.from('expenses').upsert(expPayload, { onConflict: 'id' });
-        if (eErr && String(eErr.message || '').includes('created_by')) {
-          delete expPayload.created_by;
-          ({ error: eErr } = await db.from('expenses').upsert(expPayload, { onConflict: 'id' }));
+        if (eErr) {
+          const fallbackPayload = { ...expPayload };
+          delete fallbackPayload.created_by;
+          delete fallbackPayload.split_type;
+          ({ error: eErr } = await db.from('expenses').upsert(fallbackPayload, { onConflict: 'id' }));
         }
         if (eErr) {
           console.error('Lỗi lưu expense:', eErr);
-          throw new Error('Không lưu được khoản chi lên Supabase: ' + (eErr.message || eErr.code || 'Lỗi quyền/cấu trúc bảng expenses'));
+          throw new Error('Lỗi lưu bảng expenses trên Supabase: ' + (eErr.message || eErr.code || 'Kiểm tra RLS Policy hoặc tên cột bảng expenses'));
         }
 
         const paidSet = new Set(exp.paidUserIds || []);
         const splitEntries = Object.entries(exp.splits || {});
 
-        const { error: delShareErr } = await db.from('expense_shares').delete().eq('expense_id', exp.id);
-        if (delShareErr) {
-          console.error('Lỗi xóa shares cũ:', delShareErr);
-        }
+        await db.from('expense_shares').delete().eq('expense_id', exp.id);
 
         if (splitEntries.length > 0) {
-          const shareRows = splitEntries.map(([uid, amt]) => ({
+          let shareRows = splitEntries.map(([uid, amt]) => ({
             expense_id: exp.id,
             member_id: uid,
             share_amount: Number(amt) || 0,
             is_paid: uid === exp.payerId ? true : paidSet.has(uid),
             paid_at: (uid !== exp.payerId && paidSet.has(uid)) ? new Date().toISOString() : null
           }));
-          const { error: sErr } = await db.from('expense_shares').insert(shareRows);
+          let { error: sErr } = await db.from('expense_shares').insert(shareRows);
+          if (sErr && String(sErr.message || '').includes('member_id')) {
+            const altRows = splitEntries.map(([uid, amt]) => ({
+              expense_id: exp.id,
+              user_id: uid,
+              share_amount: Number(amt) || 0,
+              is_paid: uid === exp.payerId ? true : paidSet.has(uid)
+            }));
+            ({ error: sErr } = await db.from('expense_shares').insert(altRows));
+          }
           if (sErr) {
             console.error('Lỗi lưu shares:', sErr);
-            throw new Error('Không lưu được phần chia tiền (expense_shares): ' + (sErr.message || sErr.code || 'Lỗi quyền/cấu trúc bảng expense_shares'));
+            throw new Error('Lỗi lưu bảng expense_shares trên Supabase: ' + (sErr.message || sErr.code || 'Kiểm tra RLS Policy hoặc tên cột bảng expense_shares'));
           }
         }
       }
