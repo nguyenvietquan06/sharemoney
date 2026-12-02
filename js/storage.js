@@ -74,18 +74,25 @@ async function syncStateFromCloud() {
     sharesByExpense.get(s.expense_id).push(s);
   });
 
+  const gmIdToUserId = new Map();
+  (members || []).forEach(m => {
+    if (m.id && m.user_id) gmIdToUserId.set(m.id, m.user_id);
+  });
+
   const expensesByGroup = new Map();
   (expenses || []).forEach(e => {
     if (!expensesByGroup.has(e.group_id)) expensesByGroup.set(e.group_id, []);
     const expShares = sharesByExpense.get(e.id) || [];
     const splits = {};
     const paidUserIds = [];
+    const resolvedPayerId = gmIdToUserId.get(e.paid_by_member_id) || e.paid_by_member_id;
 
     expShares.forEach(s => {
-      if (!s.member_id) return;
-      splits[s.member_id] = Number(s.share_amount) || 0;
-      if (s.is_paid && s.member_id !== e.paid_by_member_id) {
-        paidUserIds.push(s.member_id);
+      const uid = s.member_id || s.user_id;
+      if (!uid) return;
+      splits[uid] = Number(s.share_amount) || 0;
+      if (s.is_paid && uid !== resolvedPayerId) {
+        paidUserIds.push(uid);
       }
     });
 
@@ -93,7 +100,7 @@ async function syncStateFromCloud() {
       id: e.id,
       title: e.title,
       amount: Number(e.amount) || 0,
-      payerId: e.paid_by_member_id,
+      payerId: resolvedPayerId,
       createdBy: e.created_by,
       splitType: e.split_type || 'equal',
       splits,
@@ -239,27 +246,68 @@ async function saveState(state = memoryState) {
         }
       }
 
-      for (const exp of (g.expenses || [])) {
-        const expPayload = {
-          id: exp.id,
-          group_id: g.id,
-          title: exp.title,
-          amount: Number(exp.amount) || 0,
-          paid_by_member_id: exp.payerId || null,
-          split_type: exp.splitType || 'equal',
-          created_by: exp.createdBy || null
-        };
+      // Lấy lại danh sách group_members mới nhất của nhóm để ánh xạ đúng khóa ngoại paid_by_member_id nếu trỏ tới group_members(id)
+      const { data: latestGroupMembers } = await db
+        .from('group_members')
+        .select('id, user_id')
+        .eq('group_id', g.id);
 
-        let { error: eErr } = await db.from('expenses').upsert(expPayload, { onConflict: 'id' });
-        if (eErr) {
-          const fallbackPayload = { ...expPayload };
-          delete fallbackPayload.created_by;
-          delete fallbackPayload.split_type;
-          ({ error: eErr } = await db.from('expenses').upsert(fallbackPayload, { onConflict: 'id' }));
+      const userToGroupMemberRowId = new Map();
+      const groupMemberRowIdToUserId = new Map();
+      (latestGroupMembers || []).forEach(row => {
+        if (row.user_id) userToGroupMemberRowId.set(row.user_id, row.id);
+        if (row.id) groupMemberRowIdToUserId.set(row.id, row.user_id || row.id);
+      });
+
+      for (const exp of (g.expenses || [])) {
+        const rawPayer = exp.payerId || null;
+        const mappedMemberRowId = rawPayer ? (userToGroupMemberRowId.get(rawPayer) || rawPayer) : null;
+
+        const candidatePayerIds = Array.from(new Set([
+          mappedMemberRowId,
+          rawPayer,
+          null
+        ]));
+
+        let eErr = null;
+        let savedPayerId = mappedMemberRowId;
+
+        for (const payerCandidate of candidatePayerIds) {
+          const expPayload = {
+            id: exp.id,
+            group_id: g.id,
+            title: exp.title,
+            amount: Number(exp.amount) || 0,
+            paid_by_member_id: payerCandidate,
+            split_type: exp.splitType || 'equal',
+            created_by: exp.createdBy || null
+          };
+
+          let res = await db.from('expenses').upsert(expPayload, { onConflict: 'id' });
+          eErr = res.error;
+
+          if (eErr) {
+            const fallbackPayload = { ...expPayload };
+            delete fallbackPayload.created_by;
+            delete fallbackPayload.split_type;
+            res = await db.from('expenses').upsert(fallbackPayload, { onConflict: 'id' });
+            eErr = res.error;
+          }
+
+          if (!eErr) {
+            savedPayerId = payerCandidate;
+            break;
+          }
+
+          const errText = String(eErr.message || eErr.details || '');
+          if (!errText.includes('expenses_paid_by_member_id_fkey') && !errText.includes('foreign key constraint')) {
+            break;
+          }
         }
+
         if (eErr) {
           console.error('Lỗi lưu expense:', eErr);
-          throw new Error('Lỗi lưu bảng expenses trên Supabase: ' + (eErr.message || eErr.code || 'Kiểm tra RLS Policy hoặc tên cột bảng expenses'));
+          throw new Error('Lỗi lưu bảng expenses trên Supabase: ' + (eErr.message || eErr.code || 'Kiểm tra khóa ngoại hoặc RLS Policy bảng expenses'));
         }
 
         const paidSet = new Set(exp.paidUserIds || []);

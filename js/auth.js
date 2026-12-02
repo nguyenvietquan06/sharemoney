@@ -1,12 +1,23 @@
 function generateUuid() {
-  if (window.crypto && typeof window.crypto.randomUUID === 'function') {
-    return window.crypto.randomUUID();
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
   }
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
-    const r = (Math.random() * 16) | 0;
-    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+    const r = Math.random() * 16 | 0;
+    const v = c === 'x' ? r : (r & 0x3 | 0x8);
     return v.toString(16);
   });
+}
+
+function getCurrentUser(state) {
+  const uid = getSessionUserId();
+  if (!uid) return null;
+  return (state?.users || []).find(u => u.id === uid) || null;
+}
+
+function isGroupOwner(group, userId) {
+  if (!group || !userId) return false;
+  return group.createdBy === userId;
 }
 
 function registerAccount(state, { name, email, password }) {
@@ -15,27 +26,21 @@ function registerAccount(state, { name, email, password }) {
   const cleanPass = String(password || '');
 
   if (!cleanName || !cleanEmail || cleanPass.length < 4) {
-    return { ok: false, message: 'Vui lòng nhập đầy đủ tên, email và mật khẩu tối thiểu 4 ký tự.' };
+    return { ok: false, message: 'Vui lòng nhập đầy đủ tên, email và mật khẩu từ 4 ký tự.' };
   }
 
-  const existed = state.users.find(
-    u => u.email && u.email.toLowerCase() === cleanEmail && u.isRegistered !== false
-  );
-  if (existed) {
-    return { ok: false, message: 'Email này đã được đăng ký. Hãy đăng nhập hoặc dùng email khác.' };
+  state.users = state.users || [];
+  const existing = state.users.find(u => (u.email || '').toLowerCase() === cleanEmail);
+  if (existing && existing.isRegistered !== false) {
+    return { ok: false, message: 'Email này đã được đăng ký tài khoản.' };
   }
 
-  const guestUser = state.users.find(
-    u => u.email && u.email.toLowerCase() === cleanEmail && u.isRegistered === false
-  );
-
-  if (guestUser) {
-    guestUser.name = cleanName;
-    guestUser.password = cleanPass;
-    guestUser.isRegistered = true;
-    saveState(state);
-    setSessionUserId(guestUser.id);
-    return { ok: true, user: guestUser };
+  if (existing) {
+    existing.name = cleanName;
+    existing.password = cleanPass;
+    existing.isRegistered = true;
+    setSessionUserId(existing.id);
+    return { ok: true, user: existing };
   }
 
   const newUser = {
@@ -45,9 +50,7 @@ function registerAccount(state, { name, email, password }) {
     password: cleanPass,
     isRegistered: true
   };
-
   state.users.push(newUser);
-  saveState(state);
   setSessionUserId(newUser.id);
   return { ok: true, user: newUser };
 }
@@ -55,69 +58,47 @@ function registerAccount(state, { name, email, password }) {
 function loginAccount(state, { identifier, password }) {
   const key = String(identifier || '').trim().toLowerCase();
   const pass = String(password || '');
-
   if (!key || !pass) {
-    return { ok: false, message: 'Vui lòng nhập thông tin đăng nhập và mật khẩu.' };
+    return { ok: false, message: 'Vui lòng nhập email/tên đăng nhập và mật khẩu.' };
   }
 
-  const user = state.users.find(
-    u =>
-      u.isRegistered !== false &&
-      ((u.email && u.email.toLowerCase() === key) || u.name.toLowerCase() === key) &&
-      u.password === pass
-  );
+  const found = (state?.users || []).find(u => {
+    const em = (u.email || '').toLowerCase();
+    const nm = (u.name || '').trim().toLowerCase();
+    return (em === key || nm === key) && u.password === pass;
+  });
 
-  if (!user) {
-    return { ok: false, message: 'Sai email/tên đăng nhập hoặc mật khẩu.' };
+  if (!found) {
+    return { ok: false, message: 'Sai thông tin đăng nhập hoặc mật khẩu.' };
   }
 
-  setSessionUserId(user.id);
-  return { ok: true, user };
+  setSessionUserId(found.id);
+  return { ok: true, user: found };
 }
 
 function logoutAccount() {
   setSessionUserId(null);
 }
 
-function getCurrentUser(state) {
-  const uid = getSessionUserId();
-  if (!uid) return null;
-  return state.users.find(u => u.id === uid && u.isRegistered !== false) || null;
-}
+function findOrCreateMemberUser(state, rawInput) {
+  const clean = String(rawInput || '').trim();
+  if (!clean) return null;
 
-function isGroupOwner(group, userId) {
-  if (!group || !userId) return false;
-  return (group.createdBy || group.creatorId) === userId;
-}
+  state.users = state.users || [];
+  const lower = clean.toLowerCase();
 
-function findOrCreateMemberUser(state, inputRaw) {
-  const text = String(inputRaw || '').trim();
-  if (!text) return null;
+  const byEmail = state.users.find(u => (u.email || '').toLowerCase() === lower);
+  if (byEmail) return byEmail;
 
-  const isEmail = text.includes('@');
-  if (isEmail) {
-    const emailLower = text.toLowerCase();
-    const byEmail = state.users.find(u => u.email && u.email.toLowerCase() === emailLower);
-    if (byEmail) return byEmail;
-
-    const newGuest = {
-      id: generateUuid(),
-      name: text.split('@')[0],
-      email: emailLower,
-      password: '',
-      isRegistered: false
-    };
-    state.users.push(newGuest);
-    return newGuest;
-  }
-
-  const byName = state.users.find(u => u.name.toLowerCase() === text.toLowerCase());
+  const byName = state.users.find(u => (u.name || '').trim().toLowerCase() === lower);
   if (byName) return byName;
 
+  const isEmail = clean.includes('@');
+  const displayName = isEmail ? clean.split('@')[0] : clean;
   const newMember = {
     id: generateUuid(),
-    name: text,
-    email: '',
+    name: displayName,
+    email: isEmail ? lower : `${generateUuid().slice(0, 8)}@local.member`,
     password: '',
     isRegistered: false
   };
