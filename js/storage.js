@@ -26,19 +26,6 @@ let realtimeChannel = null;
 let isSavingToCloud = false;
 
 function loadState() {
-  // Bảo toàn mọi khoản chi local chưa kịp đồng bộ lên cloud để không bị biến mất đột ngột
-  (prevGroups || []).forEach(prevG => {
-    const cloudG = memoryState.groups.find(cg => cg.id === prevG.id);
-    if (!cloudG) return;
-    const cloudExpIds = new Set((cloudG.expenses || []).map(ce => ce.id));
-    (prevG.expenses || []).forEach(pe => {
-      if (!cloudExpIds.has(pe.id)) {
-        cloudG.expenses = cloudG.expenses || [];
-        cloudG.expenses.push({ ...pe, _unsyncedCloud: true });
-      }
-    });
-  });
-
   return memoryState;
 }
 
@@ -149,6 +136,19 @@ async function syncStateFromCloud() {
       };
     })
   };
+
+  // Bảo toàn mọi khoản chi local chưa kịp đồng bộ lên cloud để không bị biến mất đột ngột
+  (prevGroups || []).forEach(prevG => {
+    const cloudG = memoryState.groups.find(cg => cg.id === prevG.id);
+    if (!cloudG) return;
+    const cloudExpIds = new Set((cloudG.expenses || []).map(ce => ce.id));
+    (prevG.expenses || []).forEach(pe => {
+      if (!cloudExpIds.has(pe.id)) {
+        cloudG.expenses = cloudG.expenses || [];
+        cloudG.expenses.push({ ...pe, _unsyncedCloud: true });
+      }
+    });
+  });
 
   return memoryState;
 }
