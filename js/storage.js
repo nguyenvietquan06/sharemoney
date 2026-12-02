@@ -316,23 +316,41 @@ async function saveState(state = memoryState) {
         await db.from('expense_shares').delete().eq('expense_id', exp.id);
 
         if (splitEntries.length > 0) {
-          let shareRows = splitEntries.map(([uid, amt]) => ({
-            expense_id: exp.id,
-            member_id: uid,
-            share_amount: Number(amt) || 0,
-            is_paid: uid === exp.payerId ? true : paidSet.has(uid),
-            paid_at: (uid !== exp.payerId && paidSet.has(uid)) ? new Date().toISOString() : null
-          }));
-          let { error: sErr } = await db.from('expense_shares').insert(shareRows);
-          if (sErr && String(sErr.message || '').includes('member_id')) {
-            const altRows = splitEntries.map(([uid, amt]) => ({
+          const shareCandidates = [
+            splitEntries.map(([uid, amt]) => ({
               expense_id: exp.id,
-              user_id: uid,
+              member_id: uid,
+              share_amount: Number(amt) || 0,
+              is_paid: uid === exp.payerId ? true : paidSet.has(uid),
+              paid_at: (uid !== exp.payerId && paidSet.has(uid)) ? new Date().toISOString() : null
+            })),
+            splitEntries.map(([uid, amt]) => ({
+              expense_id: exp.id,
+              member_id: uid,
               share_amount: Number(amt) || 0,
               is_paid: uid === exp.payerId ? true : paidSet.has(uid)
-            }));
-            ({ error: sErr } = await db.from('expense_shares').insert(altRows));
+            })),
+            splitEntries.map(([uid, amt]) => ({
+              expense_id: exp.id,
+              member_id: userToGroupMemberRowId.get(uid) || uid,
+              share_amount: Number(amt) || 0,
+              is_paid: uid === exp.payerId ? true : paidSet.has(uid)
+            })),
+            splitEntries.map(([uid, amt]) => ({
+              expense_id: exp.id,
+              member_id: uid,
+              amount: Number(amt) || 0,
+              is_paid: uid === exp.payerId ? true : paidSet.has(uid)
+            }))
+          ];
+
+          let sErr = null;
+          for (const candidateRows of shareCandidates) {
+            const res = await db.from('expense_shares').insert(candidateRows);
+            sErr = res.error;
+            if (!sErr) break;
           }
+
           if (sErr) {
             console.error('Lỗi lưu shares:', sErr);
             throw new Error('Lỗi lưu bảng expense_shares trên Supabase: ' + (sErr.message || sErr.code || 'Kiểm tra RLS Policy hoặc tên cột bảng expense_shares'));
